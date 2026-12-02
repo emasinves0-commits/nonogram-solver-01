@@ -616,6 +616,52 @@ function solvePuzzle(p, budget, attemptOffset) {
     return false;
   }
 
+  // Fix batch cells one at a time (favored value first), propagating after
+  // each; on contradiction flip the cell, and backtrack chronologically
+  // when both values fail. Explicit stack; a frame undoes its own fix
+  // before trying the opposite value.
+  function fixBatch(batch) {
+    const stack = [{ idx: 0, stage: 0, mark: trail.length, v0: 0 }];
+    while (stack.length) {
+      const fr = stack[stack.length - 1];
+      if (fr.idx >= batch.length) {
+        if (search()) return true;
+        undo(fr.mark);
+        stack.pop();
+        continue;
+      }
+      const cell = batch[fr.idx][1];
+      if (fr.stage === 0) {
+        if (g[cell] !== 0) { fr.idx++; continue; }
+        fr.stage = 1;
+        fr.mark = trail.length;
+        fr.v0 = batch[fr.idx][2];
+        setCell(cell, fr.v0);
+        const r = propagate([cell]);
+        if (r === 'solved') return true;
+        if (r !== 'contra') {
+          stack.push({ idx: fr.idx + 1, stage: 0, mark: trail.length, v0: 0 });
+          continue;
+        }
+        undo(fr.mark);
+      }
+      if (fr.stage === 1) {
+        fr.stage = 2;
+        undo(fr.mark);
+        setCell(cell, fr.v0 === 1 ? 2 : 1);
+        const r = propagate([cell]);
+        if (r === 'solved') return true;
+        if (r !== 'contra') {
+          stack.push({ idx: fr.idx + 1, stage: 0, mark: trail.length, v0: 0 });
+          continue;
+        }
+        undo(fr.mark);
+      }
+      stack.pop();
+    }
+    return false;
+  }
+
   let P = { damp: 0.2, bpIters: 25, confTh: 0.45, batchMax: 200, batchMinFrac: 0.02, endAt: 350 };
   function search() {
     const mark = trail.length;
@@ -642,22 +688,7 @@ function solvePuzzle(p, budget, attemptOffset) {
     batchSize = Math.max(batchSize, Math.max(1, Math.floor(unk * P.batchMinFrac)));
     batchSize = Math.min(batchSize, P.batchMax, cand.length);
     const batch = cand.slice(0, batchSize);
-    const order = batch.map((c, i) => i).sort((a, b) => batch[a][0] - batch[b][0]);
-    const flipSets = [[]];
-    for (const oi of order.slice(0, 48)) flipSets.push([oi]);
-    for (const fs of flipSets) {
-      const m2 = trail.length;
-      const cells = [];
-      for (let i = 0; i < batch.length; i++) {
-        const v = fs.includes(i) ? (batch[i][2] === 1 ? 2 : 1) : batch[i][2];
-        setCell(batch[i][1], v);
-        cells.push(batch[i][1]);
-      }
-      const rr = propagate(cells);
-      if (rr === 'solved') return true;
-      if (rr !== 'contra' && search()) return true;
-      undo(m2);
-    }
+    if (fixBatch(batch)) return true;
     // stall: probe to force cells, then retry once with a fresh batch
     const pr = probingCapped(15000);
     if (pr === 'solved') return true;
